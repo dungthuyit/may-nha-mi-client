@@ -122,7 +122,7 @@ private fun ClientScreen() {
                 if (conn.responseCode == 200) {
                     val json = JSONObject(conn.inputStream.bufferedReader().readText())
                     val tag = json.optString("tag_name").removePrefix("v")
-                    val cur = "0.3.0"
+                    val cur = "0.3.1"
                     fun parts(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }
                     val a = parts(tag); val b = parts(cur)
                     var newer = false
@@ -165,9 +165,11 @@ private fun ClientScreen() {
     val now = remember(tick) { Calendar.getInstance() }
     val (ld, lm) = remember(tick / 60) { lunarDayMonth() }
     val market = ld % 5 == 2
-    val night = now.get(Calendar.HOUR_OF_DAY) >= 22 || now.get(Calendar.HOUR_OF_DAY) < 5
+    var nightOverride by remember { mutableStateOf<Boolean?>(null) }
+    val autoNight = now.get(Calendar.HOUR_OF_DAY) >= 22 || now.get(Calendar.HOUR_OF_DAY) < 5
+    val night = nightOverride ?: autoNight
     val bg = when {
-        night -> Brush.verticalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81)))
+        night -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
         market -> Brush.verticalGradient(listOf(Color(0xFFF6A08C), Color(0xFFFFF0D6)))
         else -> Brush.verticalGradient(listOf(Color(0xFFBFE3F2), Color(0xFFFFF3D6)))
     }
@@ -239,12 +241,12 @@ private fun ClientScreen() {
                         Tile("Mưa", if (rain >= 0) "$rain%" else "—", ink, night)
                     }
                 }
-                Box(Modifier.width(2.dp).fillMaxHeight(0.8f).background(if (night) Color(0xFF6366F1) else Color.White))
+                Box(Modifier.width(2.dp).fillMaxHeight(0.8f).background(if (night) Color(0xFF333333) else Color.White))
                 Column(Modifier.weight(1f).padding(start = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(time, fontSize = 72.sp, color = ink, fontWeight = FontWeight.Bold)
                     Text(date, fontSize = 22.sp, color = ink, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(18.dp))
-                    Surface(color = if (night) Color(0xFF3730A3) else Color.White, shape = RoundedCornerShape(20.dp)) {
+                    Surface(color = if (night) Color(0xFF1A1A1A) else Color.White, shape = RoundedCornerShape(20.dp)) {
                         Text("Âm lịch $ld/$lm", Modifier.padding(horizontal = 28.dp, vertical = 12.dp), fontSize = 26.sp, color = ink)
                     }
                     if (hol != null) {
@@ -254,11 +256,16 @@ private fun ClientScreen() {
                 }
             }
         }
+        Surface(color = if (night) Color(0xFF1A1A1A) else Color.White.copy(alpha = 0.85f), shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).clickable { nightOverride = !night }) {
+            Text(if (night) "☀ Ngày" else "☾ Đêm", Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                fontSize = 18.sp, color = ink, fontWeight = FontWeight.Bold)
+        }
     }
 }
 @Composable
 private fun Tile(label: String, value: String, ink: Color, night: Boolean) {
-    Surface(color = if (night) Color(0xFF3730A3) else Color.White, shape = RoundedCornerShape(18.dp)) {
+    Surface(color = if (night) Color(0xFF1A1A1A) else Color.White, shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, fontSize = 15.sp, color = ink.copy(alpha = 0.7f))
             Text(value, fontSize = 26.sp, color = ink, fontWeight = FontWeight.Bold)
