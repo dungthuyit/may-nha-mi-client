@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
         }
-        setContent { ClientScreen() }
+        setContent { ClientScreen(window) }
     }
 }
 
@@ -106,7 +106,7 @@ private fun holiday(d: Int, m: Int, ld: Int, lm: Int): Pair<String, Color>? = wh
 }
 
 @Composable
-private fun ClientScreen() {
+private fun ClientScreen(window: android.view.Window) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var connected by remember { mutableStateOf(false) }
     var updateUrl by remember { mutableStateOf<String?>(null) }
@@ -122,7 +122,7 @@ private fun ClientScreen() {
                 if (conn.responseCode == 200) {
                     val json = JSONObject(conn.inputStream.bufferedReader().readText())
                     val tag = json.optString("tag_name").removePrefix("v")
-                    val cur = "0.3.1"
+                    val cur = "0.3.2"
                     fun parts(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }
                     val a = parts(tag); val b = parts(cur)
                     var newer = false
@@ -147,7 +147,8 @@ private fun ClientScreen() {
     LaunchedEffect(Unit) {
         while (isActive) {
             try { data = fetchStatus(); connected = true } catch (_: Exception) { connected = false }
-            delay(5000)
+            val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            delay(if (h >= 22 || h < 5) 600_000L else 30_000L)
         }
     }
     LaunchedEffect(Unit) { while (isActive) { delay(1000); tick++ } }
@@ -174,6 +175,11 @@ private fun ClientScreen() {
         else -> Brush.verticalGradient(listOf(Color(0xFFBFE3F2), Color(0xFFFFF3D6)))
     }
     val ink = if (night) Color.White else Color(0xFF3B2F63)
+    LaunchedEffect(night) {
+        val lp = window.attributes
+        lp.screenBrightness = if (night) 0.1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
+    }
     val sensor = data?.optJSONObject("sensor")
     val valid = connected && sensor?.optBoolean("ok") == true
     fun fmt(v: Double, digits: Int = 1) = if (v.isFinite()) String.format(Locale.US, "%.${digits}f", v) else "—"
