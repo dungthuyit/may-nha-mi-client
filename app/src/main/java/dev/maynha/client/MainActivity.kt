@@ -47,7 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 internal const val PANEL_PORT = 8766
-internal const val CLIENT_VERSION = "0.4.0"
+internal const val CLIENT_VERSION = "0.4.1"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,6 +165,13 @@ private fun isDefaultHome(context: Context): Boolean = try {
 private fun ClientScreen(window: android.view.Window) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("panel", Context.MODE_PRIVATE) }
+    // Mã ghép nối 6 số, tạo một lần, hiện trong bảng cài đặt để nhập vào app chính.
+    val pairingCode = remember {
+        prefs.getString("pairing_code", null) ?: run {
+            val code = (100000..999999).random().toString()
+            prefs.edit().putString("pairing_code", code).apply(); code
+        }
+    }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var connected by remember { mutableStateOf(false) }
     var updateUrl by remember { mutableStateOf<String?>(null) }
@@ -190,11 +197,14 @@ private fun ClientScreen(window: android.view.Window) {
                                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                                 val requestLine = reader.readLine() ?: return@launch
                                 var contentLength = 0
+                                var sentCode = ""
                                 while (true) {
                                     val line = reader.readLine() ?: break
                                     if (line.isEmpty()) break
                                     if (line.lowercase().startsWith("content-length:"))
                                         contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                                    if (line.lowercase().startsWith("x-panel-code:"))
+                                        sentCode = line.substringAfter(':').trim()
                                 }
                                 val body = if (contentLength > 0) {
                                     val buf = CharArray(contentLength.coerceAtMost(65536))
@@ -215,6 +225,10 @@ private fun ClientScreen(window: android.view.Window) {
                                         .put("app", "maynha-panel").put("version", CLIENT_VERSION)
                                         .put("layout", JSONArray(layoutJson(layoutState.value)))
                                         .put("night", nightOverride.value ?: JSONObject.NULL).toString()
+                                    method == "POST" && sentCode != pairingCode -> {
+                                        status = "401 Unauthorized"
+                                        JSONObject().put("ok", false).put("error", "pairing").toString()
+                                    }
                                     method == "POST" && path.startsWith("/panel/layout") -> {
                                         val widgets = parseLayout(JSONObject(body).getJSONArray("widgets").toString())
                                         withContext(Dispatchers.Main) { layoutState.value = widgets }
@@ -424,6 +438,11 @@ private fun ClientScreen(window: android.view.Window) {
                         Button(onClick = {
                             prefs.edit().putBoolean("setup_done", true).apply(); showSetup = false
                         }, modifier = Modifier.fillMaxWidth()) { Text("Xong") }
+                        Text("Mã ghép nối: $pairingCode", fontSize = 30.sp, color = Color(0xFFFFD54F),
+                            fontWeight = FontWeight.Bold)
+                        Text("Nhập mã này vào app chính, mục Màn hình phụ, một lần là xong. " +
+                            "Không có mã thì máy khác trong mạng nhà không đổi được giao diện.",
+                            fontSize = 15.sp, color = Color(0xFFCCCCDD))
                         Text("Muốn mở lại bảng này: nhấn giữ góc trên bên trái màn hình.",
                             fontSize = 14.sp, color = Color(0xFF9999AA))
                     }
