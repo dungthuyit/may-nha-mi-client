@@ -21,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -408,8 +410,9 @@ private fun ClientScreen(window: android.view.Window) {
             val installOk = remember(tick / 5) { context.packageManager.canRequestPackageInstalls() }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
                 Surface(shape = RoundedCornerShape(24.dp), color = Color(0xFF1E1E28),
-                    modifier = Modifier.widthIn(max = 560.dp).padding(20.dp)) {
-                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxHeight(0.96f).padding(12.dp)) {
+                    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Cài đặt màn hình phụ", fontSize = 26.sp, color = Color.White, fontWeight = FontWeight.Bold)
                         Text("Cấp một lần cho đủ: màn hình chính mặc định, quyền cài bản cập nhật. " +
                             "Mạng nhà và tự khởi động đã khai sẵn, không cần bấm thêm.",
