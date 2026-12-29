@@ -69,7 +69,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val PANEL_PORT = 8766
-internal const val CLIENT_VERSION = "0.5.0"
+internal const val CLIENT_VERSION = "0.5.1"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -465,8 +465,8 @@ private fun ClientScreen(window: android.view.Window) {
     val autoNight = now.get(Calendar.HOUR_OF_DAY) >= 22 || now.get(Calendar.HOUR_OF_DAY) < 5
     val night = nightOverride.value ?: autoNight
     val bg = when {
-        market -> Brush.verticalGradient(listOf(Color(0xFFD92323), Color(0xFFD92323)))
         night -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        market -> Brush.verticalGradient(listOf(Color(0xFFD92323), Color(0xFFD92323)))
         else -> Brush.linearGradient(listOf(Color(0xFFA8DCF7), Color(0xFFDFF3FE), Color(0xFFFEF3C7)))
     }
     val ink = if (night) Pal.nightInk else Pal.ink
@@ -500,7 +500,9 @@ private fun ClientScreen(window: android.view.Window) {
     val density = LocalDensity.current
 
     Box(Modifier.fillMaxSize().background(bg)) {
-        if (!market) {
+        // Ngày chợ (âm 2/7/12/17/22/27): nền đỏ, không chữ "ngày chợ",
+        // nhưng các khối vẫn hiện rõ chữ trên thẻ sáng.
+        run {
             BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
                 val cellW = maxWidth / 12
                 val cellH = maxHeight / 6
@@ -532,14 +534,15 @@ private fun ClientScreen(window: android.view.Window) {
                 } }
             }
         }
-        // Chấm kết nối + lối vào cài đặt: nhấn giữ góc trên trái (ngày chợ vẫn giữ lối này, không hiện chữ).
+        // Chấm kết nối + lối vào cài đặt: nhấn giữ góc trên trái.
         Box(
             Modifier.align(Alignment.TopStart).size(56.dp)
                 .combinedClickable(onClick = {}, onLongClick = { showSetup = true }),
             contentAlignment = Alignment.Center
         ) {
-            if (!market) Text(if (connected) "●" else "○", fontSize = 14.sp,
-                color = if (connected) Color(0xFF22C55E) else Color(0xFFDC2626))
+            Text(if (connected) "●" else "○", fontSize = 14.sp,
+                color = if (connected) Color(0xFF22C55E)
+                else if (market && !night) Color.White else Color(0xFFDC2626))
         }
         if (updateUrl != null) {
             Surface(color = Color(0xFFF97316), shape = RoundedCornerShape(14.dp),
@@ -570,7 +573,7 @@ private fun ClientScreen(window: android.view.Window) {
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         }
-        if (!market && !editing) {
+        if (!editing) {
             Surface(color = if (night) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(999.dp),
                 border = BorderStroke(1.dp, if (night) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.9f)),
@@ -580,7 +583,7 @@ private fun ClientScreen(window: android.view.Window) {
                     fontSize = 15.sp, color = ink, fontWeight = FontWeight.Bold)
             }
         }
-        if (editing && !market) {
+        if (editing) {
             val sel = layoutState.value.firstOrNull { it.id == selectedId }
             val hidden = layoutState.value.filter { !it.visible }
             Surface(
