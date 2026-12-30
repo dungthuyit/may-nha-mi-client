@@ -73,29 +73,105 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val PANEL_PORT = 8766
-internal const val CLIENT_VERSION = "0.5.2"
+internal const val CLIENT_VERSION = "0.5.3"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        installCrashCapture()
+        try { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } catch (_: Exception) { }
         applyFullscreen()
-        setContent { ClientScreen(window) }
+        // Lần mở trước bị crash thì hiện màn hình an toàn thay vì lặp vòng crash.
+        val lastCrash = try {
+            getSharedPreferences("panel", Context.MODE_PRIVATE).getString("last_crash", null)
+        } catch (_: Exception) { null }
+        if (lastCrash.isNullOrBlank()) {
+            setContent { ClientScreen(window) }
+        } else {
+            setContent { CrashScreen(lastCrash) { recreate() } }
+        }
     }
     override fun onResume() { super.onResume(); applyFullscreen() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); applyFullscreen() }
-    private fun applyFullscreen() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+    // Ghi lại lỗi crash (không chứa bí mật) để lần mở sau hiện lên chụp màn hình gửi đi.
+    private fun installCrashCapture() {
+        try {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    val stamp = try {
+                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                    } catch (_: Exception) { System.currentTimeMillis().toString() }
+                    val text = buildString {
+                        append("Phiên bản ").append(CLIENT_VERSION).append(" · ").append(stamp).append('\n')
+                        append(error.javaClass.name).append(": ").append(error.message ?: "").append('\n')
+                        error.stackTrace.take(12).forEach { append("  at ").append(it.toString()).append('\n') }
+                        error.cause?.let { cause ->
+                            append("Caused by: ").append(cause.javaClass.name)
+                                .append(": ").append(cause.message ?: "").append('\n')
+                            cause.stackTrace.take(6).forEach { append("  at ").append(it.toString()).append('\n') }
+                        }
+                    }
+                    // commit() đồng bộ: apply() có thể chưa kịp ghi khi tiến trình chết.
+                    getSharedPreferences("panel", Context.MODE_PRIVATE)
+                        .edit().putString("last_crash", text).commit()
+                } catch (_: Exception) { }
+                if (previous != null) previous.uncaughtException(thread, error)
+                else android.os.Process.killProcess(android.os.Process.myPid())
             }
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+        } catch (_: Exception) { }
+    }
+
+    private fun applyFullscreen() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.let {
+                    it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+            }
+        } catch (_: Exception) { }
+    }
+}
+
+// Màn hình an toàn sau crash: hiện lỗi để chụp gửi, mở lại bình thường hoặc xoá bố cục/cài đặt.
+// Giữ nguyên mã ghép nối khi xoá.
+@Composable
+private fun CrashScreen(errorText: String, onRecreate: () -> Unit) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color(0xFF101820)), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Color(0xFF1E1E28),
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxHeight(0.96f).padding(12.dp)) {
+            Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Mây nhà Mi vừa bị lỗi", fontSize = 26.sp, color = Color.White,
+                    fontWeight = FontWeight.Bold)
+                Text("Chụp màn hình này gửi đi để sửa đúng lỗi. Bấm một trong hai nút dưới để mở lại.",
+                    fontSize = 16.sp, color = Color(0xFFCCCCDD))
+                Text(errorText, fontSize = 13.sp, color = Color(0xFFFFD54F))
+                Button(onClick = {
+                    try {
+                        context.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                            .edit().remove("last_crash").commit()
+                    } catch (_: Exception) { }
+                    onRecreate()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Mở lại bình thường") }
+                OutlinedButton(onClick = {
+                    try {
+                        context.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
+                            .remove("layout").remove("layout_v2").remove("setup_done")
+                            .remove("last_crash").commit()
+                    } catch (_: Exception) { }
+                    onRecreate()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Xoá bố cục + cài đặt rồi mở") }
+            }
         }
     }
 }
@@ -183,15 +259,23 @@ internal fun tierOf(w: PanelWidget): Int {
 
 internal fun parseLayout(json: String): List<PanelWidget> = try {
     val arr = JSONArray(json)
-    (0 until arr.length()).map { i ->
+    val widgets = (0 until arr.length()).map { i ->
         val o = arr.getJSONObject(i)
         PanelWidget(
             o.getString("id"),
-            o.optInt("x").coerceIn(0, 11), o.optInt("y").coerceIn(0, 5),
-            o.optInt("w", 3).coerceIn(1, 12), o.optInt("h", 2).coerceIn(1, 6),
+            o.optInt("x"), o.optInt("y"),
+            o.optInt("w", 3), o.optInt("h", 2),
             o.optBoolean("visible", true)
         )
     }.filter { it.id.isNotBlank() }
+    // Bố cục hỏng (trùng id, ngoài lưới 12x6, kích thước < 1) thì về mẫu mặc định, không crash.
+    val valid = widgets.isNotEmpty() &&
+        widgets.distinctBy { it.id }.size == widgets.size &&
+        widgets.all {
+            it.x >= 0 && it.y >= 0 && it.w >= 1 && it.h >= 1 &&
+                it.x + it.w <= 12 && it.y + it.h <= 6
+        }
+    if (valid) widgets else defaultLayout()
 } catch (_: Exception) { defaultLayout() }
 
 internal fun layoutJson(widgets: List<PanelWidget>): String {
@@ -219,10 +303,14 @@ private suspend fun fetchStatus(): JSONObject = withContext(Dispatchers.IO) {
     throw last ?: Exception("no host")
 }
 
-private fun lunarDayMonth(): Pair<Int, Int> {
+private fun lunarDayMonth(): Pair<Int, Int> = try {
     val cal = android.icu.util.ChineseCalendar()
-    return cal.get(android.icu.util.Calendar.DAY_OF_MONTH) to (cal.get(android.icu.util.Calendar.MONTH) + 1)
-}
+    cal.get(android.icu.util.Calendar.DAY_OF_MONTH) to (cal.get(android.icu.util.Calendar.MONTH) + 1)
+} catch (_: Exception) { 1 to 1 }
+
+private fun safeFormat(pattern: String, locale: Locale, date: Date, fallback: String): String = try {
+    SimpleDateFormat(pattern, locale).format(date)
+} catch (_: Exception) { fallback }
 
 private fun holiday(d: Int, m: Int, ld: Int, lm: Int): Pair<String, Color>? = when {
     d == 22 && m == 12 -> "Ngày QĐND Việt Nam" to Color(0xFF15803D)
@@ -436,8 +524,11 @@ private fun ClientScreen(window: android.view.Window) {
                         if (assets != null) for (i in 0 until assets.length()) {
                             val asset = assets.getJSONObject(i)
                             if (asset.optString("name").endsWith(".apk")) {
-                                updateUrl = asset.optString("browser_download_url")
-                                updateVer = tag
+                                val url = asset.optString("browser_download_url")
+                                withContext(Dispatchers.Main) {
+                                    updateUrl = url
+                                    updateVer = tag
+                                }
                             }
                         }
                     }
@@ -456,12 +547,14 @@ private fun ClientScreen(window: android.view.Window) {
 
     val scope = rememberCoroutineScope()
     val battery = remember(tick / 30) {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
-        pct to (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
+        try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
+            pct to (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
+        } catch (_: Exception) { -1 to false }
     }
     val now = remember(tick) { Calendar.getInstance() }
     val (ld, lm) = remember(tick / 60) { lunarDayMonth() }
@@ -483,10 +576,13 @@ private fun ClientScreen(window: android.view.Window) {
     val bg = Brush.linearGradient(dayColors.map { lerp(it, Color.Black, eclipse) })
     val ink = if (visualNight) Pal.nightInk else Pal.ink
     LaunchedEffect(night) {
-        delay(450)
-        val lp = window.attributes
-        lp.screenBrightness = if (night) 0.1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = lp
+        try {
+            delay(450)
+            val lp = window.attributes
+            lp.screenBrightness = if (night) 0.1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { }
     }
     val sensor = data?.optJSONObject("sensor")
     val valid = connected && sensor?.optBoolean("ok") == true
@@ -502,11 +598,11 @@ private fun ClientScreen(window: android.view.Window) {
     val dew = data?.optJSONObject("comfort")?.optDouble("dew_point_c", Double.NaN) ?: Double.NaN
     val weather = data?.optJSONObject("weather")
     val rain = weather?.optJSONArray("hourly")?.optJSONObject(0)?.optInt("rain_probability_pct", -1) ?: -1
-    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now.time)
-    val date = SimpleDateFormat("EEEE · dd/MM/yyyy", Locale("vi", "VN")).format(now.time)
+    val time = safeFormat("HH:mm", Locale.getDefault(), now.time, "--:--")
+    val date = safeFormat("EEEE · dd/MM/yyyy", Locale("vi", "VN"), now.time, "")
         .replaceFirstChar { it.uppercase() }
-    val dateShort = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(now.time)
-    val weekday = SimpleDateFormat("EEEE", Locale("vi", "VN")).format(now.time)
+    val dateShort = safeFormat("dd/MM/yyyy", Locale.getDefault(), now.time, "")
+    val weekday = safeFormat("EEEE", Locale("vi", "VN"), now.time, "")
         .replaceFirstChar { it.uppercase() }
     val hol = holiday(now.get(Calendar.DAY_OF_MONTH), now.get(Calendar.MONTH) + 1, ld, lm)
     val nextHol = nextHoliday(now.get(Calendar.DAY_OF_MONTH), now.get(Calendar.MONTH) + 1)
@@ -731,7 +827,7 @@ private fun ClientScreen(window: android.view.Window) {
         }
         if (showSetup) {
             val homeOk = remember(tick / 5) { isDefaultHome(context) }
-            val installOk = remember(tick / 5) { context.packageManager.canRequestPackageInstalls() }
+            val installOk = remember(tick / 5) { try { context.packageManager.canRequestPackageInstalls() } catch (_: Exception) { false } }
             val ip = remember { localIp() }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
                 Surface(shape = RoundedCornerShape(24.dp), color = Color(0xFF1E1E28),
