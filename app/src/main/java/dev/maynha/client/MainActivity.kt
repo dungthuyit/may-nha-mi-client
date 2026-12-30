@@ -73,7 +73,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val PANEL_PORT = 8766
-internal const val CLIENT_VERSION = "0.5.3"
+internal const val CLIENT_VERSION = "0.5.4"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -293,7 +293,7 @@ private suspend fun fetchStatus(): JSONObject = withContext(Dispatchers.IO) {
     for (host in hosts) {
         try {
             val c = URL("http://$host/api/status").openConnection() as HttpURLConnection
-            c.connectTimeout = 3000; c.readTimeout = 3000; c.instanceFollowRedirects = false
+            c.connectTimeout = 8000; c.readTimeout = 8000; c.instanceFollowRedirects = false
             try {
                 check(c.responseCode == 200)
                 return@withContext JSONObject(c.inputStream.bufferedReader().readText())
@@ -537,8 +537,9 @@ private fun ClientScreen(window: android.view.Window) {
         }
     }
     LaunchedEffect(Unit) {
+        var fails = 0
         while (isActive) {
-            try { data = fetchStatus(); connected = true } catch (_: Exception) { connected = false }
+            try { data = fetchStatus(); connected = true; fails = 0 } catch (_: Exception) { if (++fails >= 3) connected = false }
             val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             delay(if (h >= 22 || h < 5) 600_000L else 30_000L)
         }
