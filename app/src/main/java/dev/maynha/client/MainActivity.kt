@@ -14,6 +14,8 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -38,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -69,7 +73,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val PANEL_PORT = 8766
-internal const val CLIENT_VERSION = "0.5.1"
+internal const val CLIENT_VERSION = "0.5.2"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -464,13 +468,22 @@ private fun ClientScreen(window: android.view.Window) {
     val market = ld % 5 == 2
     val autoNight = now.get(Calendar.HOUR_OF_DAY) >= 22 || now.get(Calendar.HOUR_OF_DAY) < 5
     val night = nightOverride.value ?: autoNight
-    val bg = when {
-        night -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
-        market -> Brush.verticalGradient(listOf(Color(0xFFD92323), Color(0xFFD92323)))
-        else -> Brush.linearGradient(listOf(Color(0xFFA8DCF7), Color(0xFFDFF3FE), Color(0xFFFEF3C7)))
-    }
-    val ink = if (night) Pal.nightInk else Pal.ink
+    // Nhật thực: một Animatable duy nhất lái mọi thứ (nền, sao, nút) cho mượt,
+    // không hạt bay, không vòng lặp vẽ liên tục — máy cũ vẫn 60fps.
+    val eclipseAnim = remember { Animatable(if (night) 1f else 0f) }
     LaunchedEffect(night) {
+        eclipseAnim.animateTo(if (night) 1f else 0f,
+            tween(durationMillis = 950, easing = FastOutSlowInEasing))
+    }
+    val eclipse = eclipseAnim.value
+    // Khối đổi sang tông đêm giữa chừng, lúc bóng tối đang phủ mạnh nhất nên không thấy giật.
+    val visualNight = eclipse > 0.5f
+    val dayColors = if (market) listOf(Color(0xFFD92323), Color(0xFFD92323), Color(0xFFD92323))
+        else listOf(Color(0xFFA8DCF7), Color(0xFFDFF3FE), Color(0xFFFEF3C7))
+    val bg = Brush.linearGradient(dayColors.map { lerp(it, Color.Black, eclipse) })
+    val ink = if (visualNight) Pal.nightInk else Pal.ink
+    LaunchedEffect(night) {
+        delay(450)
         val lp = window.attributes
         lp.screenBrightness = if (night) 0.1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window.attributes = lp
@@ -500,6 +513,19 @@ private fun ClientScreen(window: android.view.Window) {
     val density = LocalDensity.current
 
     Box(Modifier.fillMaxSize().background(bg)) {
+        // Sao tĩnh hiện dần theo nhật thực, nằm sau các khối.
+        val stars = remember {
+            val rnd = kotlin.random.Random(42)
+            List(90) { Triple(rnd.nextFloat(), rnd.nextFloat(), 0.8f + rnd.nextFloat() * 1.8f) }
+        }
+        if (eclipse > 0.02f) {
+            Canvas(Modifier.fillMaxSize()) {
+                stars.forEach { (fx, fy, r) ->
+                    drawCircle(Color.White.copy(alpha = 0.75f * eclipse), r,
+                        Offset(size.width * fx, size.height * fy))
+                }
+            }
+        }
         // Ngày chợ (âm 2/7/12/17/22/27): nền đỏ, không chữ "ngày chợ",
         // nhưng các khối vẫn hiện rõ chữ trên thẻ sáng.
         run {
@@ -510,7 +536,7 @@ private fun ClientScreen(window: android.view.Window) {
                 val cellHPx = with(density) { cellH.toPx() }
                 if (editing) {
                     Canvas(Modifier.fillMaxSize()) {
-                        val line = if (night) Color.White.copy(alpha = 0.10f)
+                        val line = if (visualNight) Color.White.copy(alpha = 0.10f)
                         else Pal.sky.copy(alpha = 0.16f)
                         for (i in 1 until 12) drawLine(line, Offset(size.width * i / 12, 0f),
                             Offset(size.width * i / 12, size.height), 1f)
@@ -523,11 +549,11 @@ private fun ClientScreen(window: android.view.Window) {
                         w = w, cellW = cellW, cellH = cellH,
                         cellWPx = cellWPx, cellHPx = cellHPx,
                         editing = editing, selected = editing && w.id == selectedId,
-                        night = night, layout = layoutState.value,
+                        night = visualNight, layout = layoutState.value,
                         onSelect = { selectedId = it },
                         onApply = { applyLayout(it) }
                     ) {
-                        WidgetContent(w, night, temp, comfort, time, date, dateShort, weekday,
+                        WidgetContent(w, visualNight, temp, comfort, time, date, dateShort, weekday,
                             ld, lm, hol, nextHol, hum, humVal, hpa, hpaVal, rain, battery,
                             dew, connected)
                     }
@@ -542,7 +568,7 @@ private fun ClientScreen(window: android.view.Window) {
         ) {
             Text(if (connected) "●" else "○", fontSize = 14.sp,
                 color = if (connected) Color(0xFF22C55E)
-                else if (market && !night) Color.White else Color(0xFFDC2626))
+                else if (market && !visualNight) Color.White else Color(0xFFDC2626))
         }
         if (updateUrl != null) {
             Surface(color = Color(0xFFF97316), shape = RoundedCornerShape(14.dp),
@@ -573,21 +599,28 @@ private fun ClientScreen(window: android.view.Window) {
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         }
+        // Bóng tối lan từ nút nhật thực phủ dần cả màn, mạnh nhất ở giữa chuyển cảnh.
+        if (eclipse > 0.01f && eclipse < 0.99f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val cx = size.width - 58.dp.toPx()
+                val cy = size.height - 36.dp.toPx()
+                val maxR = kotlin.math.hypot(size.width, size.height)
+                val veilAlpha = kotlin.math.sin(eclipse * Math.PI).toFloat() * 0.42f
+                drawCircle(Color.Black.copy(alpha = veilAlpha),
+                    radius = maxR * eclipse, center = Offset(cx, cy))
+            }
+        }
         if (!editing) {
-            Surface(color = if (night) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, if (night) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.9f)),
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                    .clickable { nightOverride.value = !night }) {
-                Text(if (night) "☀ Ngày" else "☾ Đêm", Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    fontSize = 15.sp, color = ink, fontWeight = FontWeight.Bold)
+            EclipseToggle(night = night, progress = eclipse,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+                nightOverride.value = !night
             }
         }
         if (editing) {
             val sel = layoutState.value.firstOrNull { it.id == selectedId }
             val hidden = layoutState.value.filter { !it.visible }
             Surface(
-                color = if (night) Color(0xFF101820) else Color.White.copy(alpha = 0.94f),
+                color = if (visualNight) Color(0xFF101820) else Color.White.copy(alpha = 0.94f),
                 shape = RoundedCornerShape(18.dp),
                 shadowElevation = 10.dp,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth()
@@ -692,7 +725,7 @@ private fun ClientScreen(window: android.view.Window) {
                     }
                     Text(
                         editMsg.ifEmpty { "Kéo khối để đổi vị trí, kéo góc dưới phải của khối đang chọn để đổi kích thước. Chữ tự phóng to lấp đầy ô." },
-                        fontSize = 13.sp, color = if (night) Pal.nightMuted else Pal.muted)
+                        fontSize = 13.sp, color = if (visualNight) Pal.nightMuted else Pal.muted)
                 }
             }
         }
@@ -1060,5 +1093,51 @@ private fun WidgetContent(
                 }
             }
         }
+    }
+}
+
+
+// Nút Ngày/Đêm kiểu nhật thực: mặt trăng trượt sang che mặt trời, vành corona sáng dần.
+// Vẽ bằng Canvas theo một tiến trình duy nhất nên nhẹ và mượt trên máy cũ.
+@Composable
+internal fun EclipseToggle(night: Boolean, progress: Float, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier.size(width = 118.dp, height = 48.dp).clickable { onClick() }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val track = lerp(Color(0xFF7DD3FC), Color(0xFF0B1220), progress)
+            drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+            drawRoundRect(Color.White.copy(alpha = 0.55f - 0.35f * progress),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
+                style = Stroke(width = 1.2f))
+            val cy = size.height / 2
+            val sunX = size.width - cy
+            val sunR = cy - 7f
+            // Quầng sáng mặt trời, dịu dần khi bị che.
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(Color(0xFFFDE68A).copy(alpha = 0.85f - 0.45f * progress),
+                        Color.Transparent),
+                    center = Offset(sunX, cy), radius = sunR * 2.1f),
+                radius = sunR * 2.1f, center = Offset(sunX, cy))
+            drawCircle(Color(0xFFFBBF24), sunR, Offset(sunX, cy))
+            drawCircle(Color(0xFFF59E0B), sunR, Offset(sunX, cy), style = Stroke(width = 2f))
+            // Mặt trăng trượt từ trái sang che mặt trời.
+            val moonX = cy + (sunX - cy) * progress
+            if (progress > 0.02f) {
+                // Vành corona quanh mặt trăng khi che gần hết.
+                drawCircle(Color(0xFFFDE68A).copy(alpha = 0.9f * progress),
+                    sunR + 3.5f, Offset(moonX, cy), style = Stroke(width = 2.6f))
+                drawCircle(lerp(Color(0xFFCBD5E1), Color(0xFF020617), progress),
+                    sunR, Offset(moonX, cy))
+            } else {
+                // Ban ngày: mặt trăng xám nhỏ nằm đầu trái.
+                drawCircle(Color(0xFFE2E8F0), sunR * 0.72f, Offset(cy, cy))
+                drawCircle(Color(0xFF94A3B8), sunR * 0.16f, Offset(cy - sunR * 0.25f, cy - sunR * 0.2f))
+                drawCircle(Color(0xFF94A3B8), sunR * 0.12f, Offset(cy + sunR * 0.3f, cy + sunR * 0.28f))
+            }
+        }
+        Text(if (night) "Ngày" else "Đêm",
+            Modifier.align(Alignment.Center).padding(end = 18.dp),
+            fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            color = lerp(Color(0xFF075985), Color(0xFFFDE68A), progress))
     }
 }
